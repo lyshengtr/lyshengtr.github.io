@@ -1,0 +1,71 @@
+name: Deploy Mineverse to GitHub Pages
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+concurrency:
+  group: github-pages
+  cancel-in-progress: false
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out Mineverse
+        uses: actions/checkout@v6
+        with:
+          repository: lyshengtr/Mineverse
+          ref: main
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: .nvmrc
+      - name: Build static site
+        env:
+          HUSKY: "0"
+          ASTRO_TELEMETRY_DISABLED: "1"
+        run: |
+          npm install -g pnpm@12.16.1
+          pnpm install --frozen-lockfile
+          node --input-type=module <<'JS'
+          import { readFileSync, writeFileSync, rmSync } from "node:fs";
+          function replace(path, before, after) {
+            const source = readFileSync(path, "utf8");
+            const result = source.replace(before, after);
+            if (result === source) throw new Error("Mineverse changed: review " + path + " before deploying.");
+            writeFileSync(path, result);
+          }
+          replace("astro.config.mjs", /import netlify from "@astrojs\/netlify";\r?\nimport \{ cacheNetlify \} from "@astrojs\/netlify\/cache";\r?\n/, "");
+          replace("astro.config.mjs", 'const envSiteUrl = env.SITE_URL ?? "https://gianmarcocavallo.com/";', 'const envSiteUrl = "https://lyshengtr.github.io/";');
+          replace("astro.config.mjs", /output: "server",\s*adapter: netlify\(\{ middlewareMode: "edge" \}\),\s*cache: \{\s*provider: cacheNetlify\(\),\s*\},/, 'output: "static",');
+          replace("src/site-config.ts", 'export const DOMAIN = "gianmarcocavallo.com";', 'export const DOMAIN = "lyshengtr.github.io";');
+          for (const route of ["src/pages/api", "src/pages/guestbook", "src/pages/guestbook.astro"]) {
+            rmSync(route, { recursive: true, force: true });
+          }
+          JS
+          pnpm build
+          test -f dist/index.html
+          test -f dist/works/index.html
+          test -f dist/musicstation/index.html
+          test ! -e dist/guestbook
+          test ! -e dist/api
+      - uses: actions/upload-pages-artifact@v4
+        with:
+          path: dist
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Publish
+        id: deployment
+        uses: actions/deploy-pages@v4
